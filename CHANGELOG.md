@@ -8,6 +8,13 @@ A [separate changelog is kept for rand_core](https://github.com/rust-random/core
 
 You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.html) useful.
 
+## [Unreleased]
+
+### Fixes
+- Fix panic in `index::sample_weighted` when `amount` exceeds `u32::MAX` ([#1848])
+
+[#1848]: https://github.com/rust-random/rand/pull/1848
+
 ## [0.10.4] — 2026-11-15
 
 ### Fixes

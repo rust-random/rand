@@ -313,6 +313,8 @@ where
     F: Fn(usize) -> X,
     X: Into<f64>,
 {
+    // At most `length` indices can be returned
+    let amount = amount.min(length);
     if length > (u32::MAX as usize) {
         #[cfg(target_pointer_width = "32")]
         unreachable!();
@@ -324,7 +326,6 @@ where
             sample_efraimidis_spirakis(rng, length, weight, amount)
         }
     } else {
-        assert!(amount <= u32::MAX as usize);
         let amount = amount as u32;
         let length = length as u32;
         sample_efraimidis_spirakis(rng, length, weight, amount)
@@ -663,6 +664,9 @@ mod test {
         }
 
         let r = sample_weighted(&mut seed_rng(423), 10, |i| i as f64, 10);
+        assert_eq!(r.unwrap().len(), 9);
+
+        let r = sample_weighted(&mut seed_rng(423), 10, |i| i as f64, usize::MAX);
         assert_eq!(r.unwrap().len(), 9);
     }
 
