@@ -9,6 +9,7 @@
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use rand::SeedableRng;
 use rand::prelude::*;
+use rand::seq::index;
 use rand_pcg::Pcg32;
 
 criterion_group!(
@@ -49,6 +50,14 @@ pub fn bench(c: &mut Criterion) {
                 }
                 y[amount - 1]
             })
+        });
+    }
+
+    for (amount, len) in [(1000, 1_000_000), (10_000, 1_000_000)] {
+        let name = format!("seq_index_sample_{amount}_of_{len}");
+        c.bench_function(name.as_str(), |b| {
+            let mut rng: Pcg32 = rand::make_rng();
+            b.iter(|| index::sample(&mut rng, black_box(len), black_box(amount)))
         });
     }
 
