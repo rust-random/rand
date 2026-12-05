@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 /// is very fast and has excellent statistical properties.
 ///
 /// The algorithm used here is translated from [the `xoshiro128plusplus.c`
-/// reference source code](http://xoshiro.di.unimi.it/xoshiro128plusplus.c) by
+/// reference source code](https://xoshiro.di.unimi.it/xoshiro128plusplus.c) by
 /// David Blackman and Sebastiano Vigna.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -109,7 +109,7 @@ mod tests {
         let mut rng =
             Xoshiro128PlusPlus::from_seed([1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0]);
         // These values were produced with the reference implementation:
-        // http://xoshiro.di.unimi.it/xoshiro128plusplus.c
+        // https://xoshiro.di.unimi.it/xoshiro128plusplus.c
         let expected = [
             641, 1573767, 3222811527, 3517856514, 836907274, 4247214768, 3867114732, 1355841295,
             495546011, 621204420,
