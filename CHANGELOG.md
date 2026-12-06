@@ -8,7 +8,7 @@ A [separate changelog is kept for rand_core](https://github.com/rust-random/core
 
 You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.html) useful.
 
-## [Unreleased]
+## [0.10.5] — 2026-12-09
 
 ### Fixes
 - Fix `WeightedIndex::update_weights` panic (debug) or silent wrap (release) when the sum of integer weights overflows; return `Error::Overflow` instead ([#1846])
