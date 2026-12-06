@@ -14,8 +14,12 @@ You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.
 - Fix `WeightedIndex::update_weights` panic (debug) or silent wrap (release) when the sum of integer weights overflows; return `Error::Overflow` instead ([#1846])
 - Fix panic in `index::sample_weighted` when `amount` exceeds `u32::MAX` ([#1848])
 
+### Changes
+- Use a cheaper hasher in the rejection sampler of `index::sample` ([#1849])
+
 [#1846]: https://github.com/rust-random/rand/pull/1846
 [#1848]: https://github.com/rust-random/rand/pull/1848
+[#1849]: https://github.com/rust-random/rand/pull/1849
 
 ## [0.10.4] — 2026-11-15
 

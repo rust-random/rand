@@ -496,6 +496,28 @@ where
     IndexVec::from(indices)
 }
 
+/// Hasher for [`sample_rejection`]: its keys are uniformly random indices, so
+/// SipHash's DoS resistance only costs time here.
+#[cfg(feature = "std")]
+#[derive(Default)]
+struct IndexHasher(u64);
+
+#[cfg(feature = "std")]
+impl core::hash::Hasher for IndexHasher {
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only u32 and u64 keys are hashed")
+    }
+    fn write_u32(&mut self, i: u32) {
+        self.write_u64(i.into());
+    }
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
 trait UInt: Copy + PartialOrd + Ord + PartialEq + Eq + SampleUniform + Hash + AddAssign {
     fn zero() -> Self;
     #[cfg_attr(feature = "alloc", allow(dead_code))]
@@ -554,7 +576,8 @@ where
 {
     debug_assert!(amount < length);
     #[cfg(feature = "std")]
-    let mut cache = HashSet::with_capacity(amount.as_usize());
+    let mut cache: HashSet<X, core::hash::BuildHasherDefault<IndexHasher>> =
+        HashSet::with_capacity_and_hasher(amount.as_usize(), Default::default());
     #[cfg(not(feature = "std"))]
     let mut cache = BTreeSet::new();
     let distr = Uniform::new(X::zero(), length).unwrap();
