@@ -1,7 +1,7 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 A [separate changelog is kept for rand_core](https://github.com/rust-random/core/blob/master/CHANGELOG.md).
@@ -10,9 +10,13 @@ You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.
 
 ## [Unreleased]
 
+### Fixes
+- Fix `WeightedIndex::update_weights` panic (debug) or silent wrap (release) when the sum of integer weights overflows; return `Error::Overflow` instead ([#1846])
+
 ### Changes
 - Use a cheaper hasher in the rejection sampler of `index::sample` ([#1849])
 
+[#1846]: https://github.com/rust-random/rand/pull/1846
 [#1849]: https://github.com/rust-random/rand/pull/1849
 
 ## [0.10.4] — 2026-11-15
