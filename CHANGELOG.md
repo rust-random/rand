@@ -8,6 +8,11 @@ A [separate changelog is kept for rand_core](https://github.com/rust-random/core
 
 You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.html) useful.
 
+## [Unreleased]
+
+### Fixes
+- Fix shift overflow and stale bit state in `CoinFlipper::flip_c_heads` (used by `IteratorRandom::choose` and `choose_stable`) when sampling from iterators with more than `u32::MAX` elements
+
 ## [0.10.5] — 2026-12-09
 
 ### Fixes

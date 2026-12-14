@@ -128,9 +128,9 @@ impl<R: Rng> CoinFlipper<R> {
                 // Note that because a 1 bit was detected,
                 // We cannot have run out of random bits so we don't need to check
 
-                // First consume all of the bits read
-                // Using shl seems to give worse performance for size-hinted iterators
-                self.chunk = self.chunk.wrapping_shl(zeros + 1);
+                // First consume all of the bits read.
+                // `zeros + 1` can be 32 when `c == 32` and `self.chunk == 1`.
+                self.chunk = self.chunk.checked_shl(zeros + 1).unwrap_or(0);
 
                 self.chunk_remaining = self.chunk_remaining.saturating_sub(zeros + 1);
                 return false;
@@ -141,7 +141,7 @@ impl<R: Rng> CoinFlipper<R> {
                     // Those zeroes were all part of our random chunk,
                     // throw away `c` bits of randomness and return true
                     self.chunk_remaining = new_remaining;
-                    self.chunk <<= c;
+                    self.chunk = self.chunk.checked_shl(c).unwrap_or(0);
                     return true;
                 } else {
                     // Some of those zeroes were part of the random chunk
@@ -156,5 +156,74 @@ impl<R: Rng> CoinFlipper<R> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::CoinFlipper;
+    use crate::test::const_rng;
+    use core::convert::Infallible;
+    use rand_core::{TryRng, utils};
+
+    struct SeqRng<'a> {
+        words: &'a [u32],
+        index: usize,
+    }
+
+    impl<'a> SeqRng<'a> {
+        fn new(words: &'a [u32]) -> Self {
+            Self { words, index: 0 }
+        }
+    }
+
+    impl TryRng for SeqRng<'_> {
+        type Error = Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+            let word = self.words[self.index];
+            self.index += 1;
+            Ok(word)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+            utils::next_u64_via_u32(self)
+        }
+
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
+            utils::fill_bytes_via_next_word(dst, || self.try_next_u32())
+        }
+    }
+
+    #[test]
+    fn flip_c_heads_32_all_zeros() {
+        let mut flipper = CoinFlipper::new(const_rng(0));
+        assert!(flipper.flip_c_heads(32));
+        assert_eq!(flipper.chunk, 0);
+        assert_eq!(flipper.chunk_remaining, 0);
+        assert!(flipper.flip_c_heads(32));
+    }
+
+    #[test]
+    fn flip_c_heads_32_clears_lsb_one() {
+        let mut flipper = CoinFlipper::new(SeqRng::new(&[1, 0]));
+        assert!(!flipper.flip_c_heads(32));
+        assert_eq!(flipper.chunk, 0);
+        assert_eq!(flipper.chunk_remaining, 0);
+        assert!(flipper.flip_c_heads(32));
+        assert_eq!(flipper.rng.index, 2);
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn random_ratio_one_over_exceeds_u32_max() {
+        let mut flipper = CoinFlipper::new(const_rng(0));
+        assert!(flipper.random_ratio_one_over((1usize << 32) + 1));
+        assert!(flipper.random_ratio_one_over(usize::MAX));
+
+        let mut flipper = CoinFlipper::new(SeqRng::new(&[1, 0, 0]));
+        assert!(!flipper.random_ratio_one_over((1usize << 32) + 1));
+        assert!(flipper.random_ratio_one_over((1usize << 32) + 2));
+        assert_eq!(flipper.rng.index, 3);
     }
 }
