@@ -682,4 +682,50 @@ mod test {
         do_test(0..8, &[0, 1, 2, 3, 4, 5, 6, 7]);
         do_test(0..100, &[77, 95, 38, 23, 25, 8, 58, 40]);
     }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn test_iterator_choose_over_u32_max() {
+        use core::convert::Infallible;
+        use rand_core::{TryRng, utils};
+
+        struct SeqRng<'a> {
+            words: &'a [u32],
+            index: usize,
+        }
+
+        impl TryRng for SeqRng<'_> {
+            type Error = Infallible;
+
+            fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+                let word = self.words[self.index];
+                self.index += 1;
+                Ok(word)
+            }
+
+            fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+                utils::next_u64_via_u32(self)
+            }
+
+            fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
+                utils::fill_bytes_via_next_word(dst, || self.try_next_u32())
+            }
+        }
+
+        let base = 1usize << 32;
+
+        // `rng.next_u32() == 0` on the `(1 << 32) + 1`-th element must not overflow `<< 32`.
+        let iter = (0..base).chain([base, base + 1].into_iter().filter(|_| true));
+        assert_eq!(iter.choose(&mut crate::test::const_rng(0)), Some(base + 1));
+
+        // `rng.next_u32() == 1` on the `(1 << 32) + 1`-th element must clear the chunk so the
+        // following element draws fresh random bits rather than reusing a stale `1` bit.
+        let mut rng = SeqRng {
+            words: &[0, 0, 1, 0, 0],
+            index: 0,
+        };
+        let iter = (0..base).chain([base, base + 1].into_iter().filter(|_| true));
+        assert_eq!(iter.choose(&mut rng), Some(base + 1));
+        assert_eq!(rng.index, 5);
+    }
 }
