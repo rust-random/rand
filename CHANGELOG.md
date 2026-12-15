@@ -8,6 +8,14 @@ A [separate changelog is kept for rand_core](https://github.com/rust-random/core
 
 You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.html) useful.
 
+## [Unreleased]
+
+### Changes
+- Optimize `IteratorRandom::sample` and `IteratorRandom::sample_fill` to skip unselected elements using `nth` when the iterator has an exact length. Where this applies:
+  - the sampled output for a given RNG state changes
+  - results are in iterator order
+  - elements after the last selected one are no longer consumed
+
 ## [0.10.5] — 2026-12-09
 
 ### Fixes

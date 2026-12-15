@@ -6,6 +6,8 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
+use std::collections::{HashMap, HashSet};
+
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use rand::SeedableRng;
 use rand::prelude::*;
@@ -101,6 +103,45 @@ pub fn bench(c: &mut Criterion) {
         let x = black_box(&buf);
         let mut buf = [0; 10];
         b.iter(|| x.iter().cloned().sample_fill(&mut rng, &mut buf))
+    });
+
+    c.bench_function("seq_slice_iter_sample_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        let mut buf = vec![0i32; 10_000];
+        rng.fill(&mut buf[..]);
+        let x = black_box(&buf);
+        b.iter(|| x.iter().sample(&mut rng, 10))
+    });
+
+    c.bench_function("seq_slice_iter_sample_fill_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        let mut buf = vec![0i32; 10_000];
+        rng.fill(&mut buf[..]);
+        let x = black_box(&buf);
+        let placeholder = 0;
+        let mut out = [&placeholder; 10];
+        b.iter(|| x.iter().sample_fill(&mut rng, &mut out))
+    });
+
+    c.bench_function("seq_range_sample_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        b.iter(|| (0..10_000usize).sample(&mut rng, 10))
+    });
+
+    c.bench_function("seq_hash_map_iter_sample_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        let map: HashMap<u32, u32> = (0..10_000).map(|i| (i, i * 2)).collect();
+        let map = black_box(&map);
+        b.iter(|| map.iter().sample(&mut rng, 10))
+    });
+
+    c.bench_function("seq_hash_set_iter_sample_fill_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        let set: HashSet<u32> = (0..10_000).collect();
+        let set = black_box(&set);
+        let placeholder = 0;
+        let mut buf = [&placeholder; 10];
+        b.iter(|| set.iter().sample_fill(&mut rng, &mut buf))
     });
 
     bench_rng::<chacha20::ChaCha20Rng>(c, "ChaCha20");
