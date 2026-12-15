@@ -6,6 +6,8 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
+use std::collections::{HashMap, HashSet};
+
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use rand::SeedableRng;
 use rand::prelude::*;
@@ -103,6 +105,36 @@ pub fn bench(c: &mut Criterion) {
         b.iter(|| x.iter().cloned().sample_fill(&mut rng, &mut buf))
     });
 
+    c.bench_function("seq_slice_iter_sample_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        let mut buf = vec![0i32; 10_000];
+        rng.fill(&mut buf[..]);
+        let x = black_box(&buf);
+        b.iter(|| x.iter().sample(&mut rng, 10))
+    });
+
+    c.bench_function("seq_slice_iter_sample_fill_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        let mut buf = vec![0i32; 10_000];
+        rng.fill(&mut buf[..]);
+        let x = black_box(&buf);
+        let placeholder = 0;
+        let mut out = [&placeholder; 10];
+        b.iter(|| x.iter().sample_fill(&mut rng, &mut out))
+    });
+
+    c.bench_function("seq_range_sample_10_of_10000", |b| {
+        let mut rng: Pcg32 = rand::make_rng();
+        b.iter(|| (0..10_000usize).sample(&mut rng, 10))
+    });
+
+    // Hash collections cannot be indexed, so compare iterator sampling with
+    // collecting into a Vec and sampling that.
+    let map: HashMap<u32, u32> = (0..10_000).map(|i| (i, i * 2)).collect();
+    bench_unindexed(c, "hash_map", || black_box(&map).iter());
+    let set: HashSet<u32> = (0..10_000).collect();
+    bench_unindexed(c, "hash_set", || black_box(&set).iter());
+
     bench_rng::<chacha20::ChaCha20Rng>(c, "ChaCha20");
     bench_rng::<rand_pcg::Pcg32>(c, "Pcg32");
     bench_rng::<rand_pcg::Pcg64>(c, "Pcg64");
@@ -185,5 +217,39 @@ impl<I: ExactSizeIterator + Iterator + Clone> Iterator for WindowHintedIterator<
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         (core::cmp::min(self.iter.len(), self.window_size), None)
+    }
+}
+
+fn bench_unindexed<I>(c: &mut Criterion, name: &str, iter: impl Fn() -> I)
+where
+    I: Iterator,
+    I::Item: Copy,
+{
+    let len = iter().count();
+    for amount in [1, 10, 100, 1000] {
+        let suffix = format!("{amount}_of_{len}");
+
+        c.bench_function(&format!("seq_{name}_iter_sample_{suffix}"), |b| {
+            let mut rng: Pcg32 = rand::make_rng();
+            b.iter(|| iter().sample(&mut rng, amount))
+        });
+
+        c.bench_function(&format!("seq_{name}_iter_sample_fill_{suffix}"), |b| {
+            let mut rng: Pcg32 = rand::make_rng();
+            let mut buf: Vec<_> = iter().take(amount).collect();
+            b.iter(|| {
+                let len = iter().sample_fill(&mut rng, &mut buf);
+                black_box(&mut buf);
+                len
+            })
+        });
+
+        c.bench_function(&format!("seq_{name}_collect_sample_{suffix}"), |b| {
+            let mut rng: Pcg32 = rand::make_rng();
+            b.iter(|| {
+                let items: Vec<_> = iter().collect();
+                items.sample(&mut rng, amount).copied().collect::<Vec<_>>()
+            })
+        });
     }
 }

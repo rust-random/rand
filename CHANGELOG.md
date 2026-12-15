@@ -8,6 +8,13 @@ A [separate changelog is kept for rand_core](https://github.com/rust-random/core
 
 You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.html) useful.
 
+## [Unreleased]
+
+### Changes
+- Optimize `IteratorRandom::sample` and `IteratorRandom::sample_fill` to skip unselected elements using `nth` when the iterator has an exact length. In cases where this applies (commonly, `HashMaps`, `HashSets` and iterated slices):
+  - the sampled output for a given RNG state changes
+  - sampling is much faster
+
 ## [0.10.5] — 2026-12-09
 
 ### Fixes

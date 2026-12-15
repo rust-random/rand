@@ -83,6 +83,15 @@ impl IndexVec {
         }
     }
 
+    /// Sort the indices in ascending order.
+    pub(crate) fn sort_unstable(&mut self) {
+        match self {
+            IndexVec::U32(v) => v.sort_unstable(),
+            #[cfg(target_pointer_width = "64")]
+            IndexVec::U64(v) => v.sort_unstable(),
+        }
+    }
+
     /// Iterate over the indices as a sequence of `usize` values
     #[inline]
     pub fn iter(&self) -> IndexVecIter<'_> {

@@ -11,9 +11,97 @@
 #[allow(unused)]
 use super::IndexedRandom;
 use super::coin_flipper::CoinFlipper;
+#[cfg(feature = "alloc")]
+use super::index;
+use crate::seq::SliceRandom;
 use crate::{Rng, RngExt};
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
+
+/// Maximum number of indices selected on the stack by `sample_fill`.
+const SAMPLE_INLINE_LIMIT: usize = 128;
+
+/// Sample `indices.len()` distinct u32 indices in `0..length`, sorted in
+/// ascending order.
+fn sample_indices_u32<R: Rng + ?Sized>(rng: &mut R, length: u32, indices: &mut [u32]) {
+    if indices.len() >= 32 {
+        sample_indices_rejection_u32(rng, length, indices);
+    } else {
+        sample_indices_floyd_u32(rng, length, indices);
+    }
+}
+
+/// Sample distinct u32 indices using Floyd's algorithm, then sort them in
+/// ascending order.
+fn sample_indices_floyd_u32<R: Rng + ?Sized>(rng: &mut R, length: u32, indices: &mut [u32]) {
+    let amount = indices.len() as u32;
+    debug_assert!(amount <= length);
+    for (i, j) in (length - amount..length).enumerate() {
+        let t = rng.random_range(..=j);
+        if let Some(pos) = indices[..i].iter().position(|&x| x == t) {
+            indices[pos] = j;
+        }
+        indices[i] = t;
+    }
+    indices.sort_unstable();
+}
+
+/// Sample distinct u32 indices by drawing with replacement, deduplicating,
+/// and refilling duplicates before sorting them in ascending order.
+///
+/// This is efficient when `indices.len()` is small relative to `length`, since
+/// duplicates are rare.
+fn sample_indices_rejection_u32<R: Rng + ?Sized>(rng: &mut R, length: u32, indices: &mut [u32]) {
+    let amount = indices.len();
+    if amount == 0 {
+        return;
+    }
+    for index in indices.iter_mut() {
+        *index = rng.random_range(..length);
+    }
+    loop {
+        indices.sort_unstable();
+        let mut unique = 1;
+        for i in 1..amount {
+            if indices[i] != indices[unique - 1] {
+                indices[unique] = indices[i];
+                unique += 1;
+            }
+        }
+        if unique == amount {
+            return;
+        }
+        for index in &mut indices[unique..] {
+            *index = rng.random_range(..length);
+        }
+    }
+}
+
+/// Pass successive items at the sorted, increasing positions in `indices` to
+/// `func`, skipping unselected positions with `nth`.
+///
+/// `len` is the length of `iter`. The iterator is exhausted on return.
+fn for_each_at_index<I, F>(
+    mut iter: I,
+    len: usize,
+    indices: impl Iterator<Item = usize>,
+    mut func: F,
+) where
+    I: Iterator,
+    F: FnMut(I::Item),
+{
+    let mut next_index = 0;
+    for index in indices {
+        let gap = index - next_index;
+        let Some(item) = iter.nth(gap) else {
+            return;
+        };
+        func(item);
+        next_index = index + 1;
+    }
+    // Consume the remaining elements, as reservoir sampling would
+    let _ = iter.nth(len - next_index);
+}
 
 /// Extension trait on iterators, providing random sampling methods.
 ///
@@ -198,13 +286,69 @@ pub trait IteratorRandom: Iterator + Sized {
     /// of the buffer unless the iterator contains insufficient elements, in which
     /// case this equals the number of elements available.
     ///
-    /// Complexity is `O(n)` where `n` is the length of the iterator.
+    /// With an accurate [`Iterator::size_hint`], a small `amount`, and where
+    /// [`Iterator::nth`] is efficient, this method can avoid visiting
+    /// unselected elements; in that case elements are written in random order.
+    /// Otherwise complexity is `O(n)` where `n` is the length of the iterator,
+    /// and the order of elements is neither stable nor fully random.
+    /// Like [`choose`](IteratorRandom::choose), this method assumes that an
+    /// exact [`Iterator::size_hint`] is correct.
     /// For slices, prefer [`IndexedRandom::sample`].
     fn sample_fill<R>(mut self, rng: &mut R, buf: &mut [Self::Item]) -> usize
     where
         R: Rng + ?Sized,
     {
         let amount = buf.len();
+        if amount == 0 {
+            return 0;
+        }
+
+        let (lower, upper) = self.size_hint();
+        if upper == Some(lower) {
+            if amount >= lower {
+                let mut len = 0;
+                while len < lower {
+                    if let Some(elem) = self.next() {
+                        buf[len] = elem;
+                        len += 1;
+                    } else {
+                        // Iterator exhausted; stop early
+                        return len;
+                    }
+                }
+                return len;
+            }
+
+            // When the sample is large relative to the length, reservoir
+            // sampling is cheaper than sampling and sorting indices.
+            //
+            // We sample indices on the stack rather than using `index::sample`
+            // (as `sample` does) because `sample_fill` is available without
+            // `alloc`, and its output must not depend on enabled features.
+            // `index::sample` is often faster, but using it only when `alloc`
+            // is enabled would give different results for the same RNG state.
+            if amount.saturating_mul(8) <= lower
+                && amount <= SAMPLE_INLINE_LIMIT
+                && lower <= u32::MAX as usize
+            {
+                let mut indices = [0u32; SAMPLE_INLINE_LIMIT];
+                sample_indices_u32(rng, lower as u32, &mut indices[..amount]);
+                let mut len = 0;
+                for_each_at_index(
+                    &mut self,
+                    lower,
+                    indices[..amount].iter().copied().map(|i| i as usize),
+                    |elem| {
+                        buf[len] = elem;
+                        len += 1;
+                    },
+                );
+                // Indices were visited in order; do not expose that to callers
+                buf[..len].shuffle(rng);
+                return len;
+            }
+        }
+
         let mut len = 0;
         while len < amount {
             if let Some(elem) = self.next() {
@@ -238,13 +382,46 @@ pub trait IteratorRandom: Iterator + Sized {
     /// contains insufficient elements, in which case it equals the number of
     /// elements available.
     ///
-    /// Complexity is `O(n)` where `n` is the length of the iterator.
+    /// With an accurate [`Iterator::size_hint`], a small `amount`, and where
+    /// [`Iterator::nth`] is efficient, this method can avoid visiting
+    /// unselected elements; in that case elements are returned in random order.
+    /// Otherwise complexity is `O(n)` where `n` is the length of the iterator,
+    /// and the order of elements is neither stable nor fully random.
+    /// Like [`choose`](IteratorRandom::choose), this method assumes that an
+    /// exact [`Iterator::size_hint`] is correct.
     /// For slices, prefer [`IndexedRandom::sample`].
     #[cfg(feature = "alloc")]
     fn sample<R>(mut self, rng: &mut R, amount: usize) -> Vec<Self::Item>
     where
         R: Rng + ?Sized,
     {
+        if amount == 0 {
+            return Vec::new();
+        }
+
+        let (lower, upper) = self.size_hint();
+        if upper == Some(lower) {
+            if amount >= lower {
+                let mut result = Vec::with_capacity(lower);
+                result.extend(self.by_ref().take(lower));
+                return result;
+            }
+
+            // When the sample is large relative to the length, reservoir
+            // sampling is cheaper than sampling and sorting indices.
+            if amount.saturating_mul(8) <= lower {
+                // `sample` requires `alloc`, so it can use `index::sample`.
+                // `sample_fill` cannot: see the comment there.
+                let mut indices = index::sample(rng, lower, amount);
+                indices.sort_unstable();
+                let mut result = Vec::with_capacity(amount);
+                for_each_at_index(&mut self, lower, indices.iter(), |elem| result.push(elem));
+                // Indices were visited in order; do not expose that to callers
+                result.shuffle(rng);
+                return result;
+            }
+        }
+
         let mut reservoir = Vec::from_iter(self.by_ref().take(amount));
 
         // Continue unless the iterator was exhausted
@@ -289,6 +466,8 @@ mod test {
     use super::*;
     #[cfg(all(feature = "alloc", not(feature = "std")))]
     use alloc::vec::Vec;
+    #[cfg(feature = "std")]
+    use std::collections::{HashMap, HashSet};
 
     #[derive(Clone)]
     struct UnhintedIterator<I: Iterator + Clone> {
@@ -550,6 +729,30 @@ mod test {
 
     #[test]
     #[cfg(feature = "alloc")]
+    fn test_sample_exact_size_shuffled_and_consumed() {
+        let mut rng = crate::test::rng(403);
+
+        // Small, medium and large samples
+        for (amount, len) in [(5, 1000), (40, 2000), (100, 1000), (200, 2000)] {
+            let mut iter = 0..len;
+            let sampled = iter.by_ref().sample(&mut rng, amount);
+            assert_eq!(sampled.len(), amount);
+            assert!(!sampled.is_sorted());
+            assert_eq!(iter.next(), None);
+        }
+
+        // `sample_fill` only skips elements for up to 128 samples
+        for (amount, len) in [(5, 1000), (40, 2000), (100, 1000)] {
+            let mut iter = 0..len;
+            let mut buf = alloc::vec![0; amount];
+            assert_eq!(iter.by_ref().sample_fill(&mut rng, &mut buf), amount);
+            assert!(!buf.is_sorted());
+            assert_eq!(iter.next(), None);
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "alloc")]
     fn test_sample_iter() {
         let min_val = 1;
         let max_val = 100;
@@ -569,6 +772,70 @@ mod test {
                 .iter()
                 .all(|e| { **e >= min_val && **e <= max_val })
         );
+        let mut unique = small_sample.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 5);
+    }
+
+    #[test]
+    #[cfg(feature = "std")]
+    fn test_sample_exact_size_collections() {
+        let mut rng = crate::test::rng(402);
+
+        let map: HashMap<u32, u32> = (0..1000).map(|i| (i, i * 2)).collect();
+        let sampled = map.iter().sample(&mut rng, 10);
+        assert_eq!(sampled.len(), 10);
+        assert!(sampled.iter().all(|(k, v)| map.get(*k) == Some(*v)));
+        assert_eq!(
+            sampled
+                .iter()
+                .map(|(k, _)| **k)
+                .collect::<HashSet<_>>()
+                .len(),
+            10
+        );
+
+        let set: HashSet<u32> = (0..1000).collect();
+        let placeholder = 0;
+        let mut buf = [&placeholder; 10];
+        let len = set.iter().sample_fill(&mut rng, &mut buf);
+        assert_eq!(len, 10);
+        let picked: HashSet<u32> = buf.iter().map(|x| **x).collect();
+        assert_eq!(picked.len(), 10);
+        assert!(picked.iter().all(|x| set.contains(x)));
+
+        let range_sample = (0..1000u32).sample(&mut rng, 10);
+        assert_eq!(range_sample.len(), 10);
+        assert_eq!(
+            range_sample.iter().copied().collect::<HashSet<_>>().len(),
+            10
+        );
+
+        // Exercise both sides of the fast-path thresholds and the empty case.
+        for amount in [0, 1, 50, 51, 99, 100, 101] {
+            let sampled = (0..100u32).sample(&mut rng, amount);
+            assert_eq!(sampled.len(), amount.min(100));
+            assert_eq!(
+                sampled.iter().copied().collect::<HashSet<_>>().len(),
+                sampled.len()
+            );
+            assert!(sampled.iter().all(|x| *x < 100));
+        }
+        let large_sample = (0..10_000u32).sample(&mut rng, 100);
+        assert_eq!(large_sample.len(), 100);
+        assert_eq!(
+            large_sample.iter().copied().collect::<HashSet<_>>().len(),
+            100
+        );
+
+        let values: Vec<u32> = (0..10_000).collect();
+        let mut buf = [&placeholder; 100];
+        let len = values.iter().sample_fill(&mut rng, &mut buf);
+        assert_eq!(len, 100);
+        let picked: HashSet<u32> = buf.iter().map(|x| **x).collect();
+        assert_eq!(picked.len(), 100);
+        assert!(picked.iter().all(|x| values.contains(x)));
     }
 
     #[test]
@@ -680,6 +947,33 @@ mod test {
 
         do_test(0..4, &[0, 1, 2, 3]);
         do_test(0..8, &[0, 1, 2, 3, 4, 5, 6, 7]);
-        do_test(0..100, &[77, 95, 38, 23, 25, 8, 58, 40]);
+        do_test(0..100, &[76, 71, 26, 0, 54, 40, 14, 15]);
+    }
+
+    #[test]
+    fn value_stability_sample_large() {
+        // Large enough for `sample_fill` to use rejection sampling
+        let mut rng = crate::test::rng(413);
+        let mut buf = [0u32; 32];
+        assert_eq!((0..256).sample_fill(&mut rng, &mut buf), 32);
+        assert_eq!(
+            buf,
+            [
+                150, 161, 35, 95, 2, 198, 156, 115, 117, 41, 209, 166, 75, 151, 188, 113, 40, 137,
+                205, 101, 153, 124, 92, 245, 68, 210, 167, 184, 52, 177, 240, 143
+            ]
+        );
+
+        #[cfg(feature = "alloc")]
+        {
+            let mut rng = crate::test::rng(413);
+            assert_eq!(
+                (0..256u32).sample(&mut rng, 32),
+                [
+                    180, 0, 194, 133, 242, 124, 161, 171, 63, 186, 160, 46, 177, 21, 110, 214, 44,
+                    57, 246, 76, 164, 72, 103, 26, 199, 11, 211, 12, 126, 115, 210, 2
+                ]
+            );
+        }
     }
 }
