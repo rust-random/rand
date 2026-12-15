@@ -13,6 +13,7 @@ use super::IndexedRandom;
 use super::coin_flipper::CoinFlipper;
 #[cfg(feature = "alloc")]
 use super::index;
+use crate::seq::SliceRandom;
 use crate::{Rng, RngExt};
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -287,9 +288,9 @@ pub trait IteratorRandom: Iterator + Sized {
     ///
     /// With an accurate [`Iterator::size_hint`], a small `amount`, and where
     /// [`Iterator::nth`] is efficient, this method can avoid visiting
-    /// unselected elements; in that case elements are written in iterator
-    /// order. Otherwise complexity is `O(n)` where `n` is the length of the
-    /// iterator, and the order of elements is neither stable nor fully random.
+    /// unselected elements; in that case elements are written in random order.
+    /// Otherwise complexity is `O(n)` where `n` is the length of the iterator,
+    /// and the order of elements is neither stable nor fully random.
     /// Like [`choose`](IteratorRandom::choose), this method assumes that an
     /// exact [`Iterator::size_hint`] is correct.
     /// For slices, prefer [`IndexedRandom::sample`].
@@ -342,6 +343,8 @@ pub trait IteratorRandom: Iterator + Sized {
                         len += 1;
                     },
                 );
+                // Indices were visited in order; do not expose that to callers
+                buf[..len].shuffle(rng);
                 return len;
             }
         }
@@ -381,9 +384,9 @@ pub trait IteratorRandom: Iterator + Sized {
     ///
     /// With an accurate [`Iterator::size_hint`], a small `amount`, and where
     /// [`Iterator::nth`] is efficient, this method can avoid visiting
-    /// unselected elements; in that case elements are returned in iterator
-    /// order. Otherwise complexity is `O(n)` where `n` is the length of the
-    /// iterator, and the order of elements is neither stable nor fully random.
+    /// unselected elements; in that case elements are returned in random order.
+    /// Otherwise complexity is `O(n)` where `n` is the length of the iterator,
+    /// and the order of elements is neither stable nor fully random.
     /// Like [`choose`](IteratorRandom::choose), this method assumes that an
     /// exact [`Iterator::size_hint`] is correct.
     /// For slices, prefer [`IndexedRandom::sample`].
@@ -413,6 +416,8 @@ pub trait IteratorRandom: Iterator + Sized {
                 indices.sort_unstable();
                 let mut result = Vec::with_capacity(amount);
                 for_each_at_index(&mut self, lower, indices.iter(), |elem| result.push(elem));
+                // Indices were visited in order; do not expose that to callers
+                result.shuffle(rng);
                 return result;
             }
         }
@@ -724,7 +729,7 @@ mod test {
 
     #[test]
     #[cfg(feature = "alloc")]
-    fn test_sample_exact_size_order_and_consumption() {
+    fn test_sample_exact_size_shuffled_and_consumed() {
         let mut rng = crate::test::rng(403);
 
         // Small, medium and large samples
@@ -732,7 +737,7 @@ mod test {
             let mut iter = 0..len;
             let sampled = iter.by_ref().sample(&mut rng, amount);
             assert_eq!(sampled.len(), amount);
-            assert!(sampled.windows(2).all(|w| w[0] < w[1]));
+            assert!(!sampled.is_sorted());
             assert_eq!(iter.next(), None);
         }
 
@@ -741,7 +746,7 @@ mod test {
             let mut iter = 0..len;
             let mut buf = alloc::vec![0; amount];
             assert_eq!(iter.by_ref().sample_fill(&mut rng, &mut buf), amount);
-            assert!(buf.windows(2).all(|w| w[0] < w[1]));
+            assert!(!buf.is_sorted());
             assert_eq!(iter.next(), None);
         }
     }
@@ -942,7 +947,7 @@ mod test {
 
         do_test(0..4, &[0, 1, 2, 3]);
         do_test(0..8, &[0, 1, 2, 3, 4, 5, 6, 7]);
-        do_test(0..100, &[0, 14, 15, 26, 40, 54, 71, 76]);
+        do_test(0..100, &[76, 71, 26, 0, 54, 40, 14, 15]);
     }
 
     #[test]
@@ -954,8 +959,8 @@ mod test {
         assert_eq!(
             buf,
             [
-                2, 35, 40, 41, 52, 68, 75, 92, 95, 101, 113, 115, 117, 124, 137, 143, 150, 151,
-                153, 156, 161, 166, 167, 177, 184, 188, 198, 205, 209, 210, 240, 245,
+                150, 161, 35, 95, 2, 198, 156, 115, 117, 41, 209, 166, 75, 151, 188, 113, 40, 137,
+                205, 101, 153, 124, 92, 245, 68, 210, 167, 184, 52, 177, 240, 143
             ]
         );
 
@@ -965,8 +970,8 @@ mod test {
             assert_eq!(
                 (0..256u32).sample(&mut rng, 32),
                 [
-                    0, 2, 11, 12, 21, 26, 44, 46, 57, 63, 72, 76, 103, 110, 115, 124, 126, 133,
-                    160, 161, 164, 171, 177, 180, 186, 194, 199, 210, 211, 214, 242, 246
+                    180, 0, 194, 133, 242, 124, 161, 171, 63, 186, 160, 46, 177, 21, 110, 214, 44,
+                    57, 246, 76, 164, 72, 103, 26, 199, 11, 211, 12, 126, 115, 210, 2
                 ]
             );
         }
