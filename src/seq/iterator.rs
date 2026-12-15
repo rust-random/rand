@@ -78,8 +78,14 @@ fn sample_indices_rejection_u32<R: Rng + ?Sized>(rng: &mut R, length: u32, indic
 
 /// Pass successive items at the sorted, increasing positions in `indices` to
 /// `func`, skipping unselected positions with `nth`.
-fn for_each_at_index<I, F>(mut iter: I, indices: impl Iterator<Item = usize>, mut func: F)
-where
+///
+/// `len` is the length of `iter`. The iterator is exhausted on return.
+fn for_each_at_index<I, F>(
+    mut iter: I,
+    len: usize,
+    indices: impl Iterator<Item = usize>,
+    mut func: F,
+) where
     I: Iterator,
     F: FnMut(I::Item),
 {
@@ -87,11 +93,13 @@ where
     for index in indices {
         let gap = index - next_index;
         let Some(item) = iter.nth(gap) else {
-            break;
+            return;
         };
         func(item);
         next_index = index + 1;
     }
+    // Consume the remaining elements, as reservoir sampling would
+    let _ = iter.nth(len - next_index);
 }
 
 /// Extension trait on iterators, providing random sampling methods.
@@ -280,10 +288,8 @@ pub trait IteratorRandom: Iterator + Sized {
     /// With an accurate [`Iterator::size_hint`], a small `amount`, and where
     /// [`Iterator::nth`] is efficient, this method can avoid visiting
     /// unselected elements; in that case elements are written in iterator
-    /// order, and elements after the last selected one are not consumed (this
-    /// is observable when passing `iter.by_ref()`). Otherwise complexity is
-    /// `O(n)` where `n` is the length of the iterator, and the order of elements
-    /// is neither stable nor fully random.
+    /// order. Otherwise complexity is `O(n)` where `n` is the length of the
+    /// iterator, and the order of elements is neither stable nor fully random.
     /// Like [`choose`](IteratorRandom::choose), this method assumes that an
     /// exact [`Iterator::size_hint`] is correct.
     /// For slices, prefer [`IndexedRandom::sample`].
@@ -329,6 +335,7 @@ pub trait IteratorRandom: Iterator + Sized {
                 let mut len = 0;
                 for_each_at_index(
                     &mut self,
+                    lower,
                     indices[..amount].iter().copied().map(|i| i as usize),
                     |elem| {
                         buf[len] = elem;
@@ -375,10 +382,8 @@ pub trait IteratorRandom: Iterator + Sized {
     /// With an accurate [`Iterator::size_hint`], a small `amount`, and where
     /// [`Iterator::nth`] is efficient, this method can avoid visiting
     /// unselected elements; in that case elements are returned in iterator
-    /// order, and elements after the last selected one are not consumed (this
-    /// is observable when passing `iter.by_ref()`). Otherwise complexity is
-    /// `O(n)` where `n` is the length of the iterator, and the order of elements
-    /// is neither stable nor fully random.
+    /// order. Otherwise complexity is `O(n)` where `n` is the length of the
+    /// iterator, and the order of elements is neither stable nor fully random.
     /// Like [`choose`](IteratorRandom::choose), this method assumes that an
     /// exact [`Iterator::size_hint`] is correct.
     /// For slices, prefer [`IndexedRandom::sample`].
@@ -407,7 +412,7 @@ pub trait IteratorRandom: Iterator + Sized {
                 let mut indices = index::sample(rng, lower, amount);
                 indices.sort_unstable();
                 let mut result = Vec::with_capacity(amount);
-                for_each_at_index(&mut self, indices.iter(), |elem| result.push(elem));
+                for_each_at_index(&mut self, lower, indices.iter(), |elem| result.push(elem));
                 return result;
             }
         }
@@ -728,7 +733,7 @@ mod test {
             let sampled = iter.by_ref().sample(&mut rng, amount);
             assert_eq!(sampled.len(), amount);
             assert!(sampled.windows(2).all(|w| w[0] < w[1]));
-            assert_eq!(iter.next().unwrap_or(len), sampled[amount - 1] + 1);
+            assert_eq!(iter.next(), None);
         }
 
         // `sample_fill` only skips elements for up to 128 samples
@@ -737,7 +742,7 @@ mod test {
             let mut buf = alloc::vec![0; amount];
             assert_eq!(iter.by_ref().sample_fill(&mut rng, &mut buf), amount);
             assert!(buf.windows(2).all(|w| w[0] < w[1]));
-            assert_eq!(iter.next().unwrap_or(len), buf[amount - 1] + 1);
+            assert_eq!(iter.next(), None);
         }
     }
 

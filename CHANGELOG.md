@@ -14,7 +14,6 @@ You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.
 - Optimize `IteratorRandom::sample` and `IteratorRandom::sample_fill` to skip unselected elements using `nth` when the iterator has an exact length. In cases where this applies (commonly, `HashMaps`, `HashSets` and iterated slices):
   - the sampled output for a given RNG state changes
   - results are in iterator order
-  - elements after the last selected one are no longer consumed
   - sampling is much faster
 
 ## [0.10.5] — 2026-12-09
