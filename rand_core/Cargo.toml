@@ -31,4 +31,5 @@ serde = ["dep:serde"] # enables serde for BlockRng wrapper
 
 [dependencies]
 serde = { version = "1", features = ["derive"], optional = true }
-getrandom = { version = "0.3.0", optional = true }
+# Allow getrandom 0.4, which adds wasm32-wasip3 support.
+getrandom = { version = ">=0.3.0, <0.5", optional = true }

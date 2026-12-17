@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Other
+- Allow `getrandom` 0.4 in addition to 0.3, to support `wasm32-wasip3` (#1855)
+
 ## [0.9.3] — 2025-02-29
 ### Other
 - Remove `zerocopy` dependency (#1607)
