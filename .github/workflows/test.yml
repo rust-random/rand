@@ -123,6 +123,26 @@ jobs:
       - name: Test rand_chacha
         run: cargo test --target ${{ matrix.target }} --manifest-path rand_chacha/Cargo.toml --features=serde
 
+  test-getrandom:
+    name: Test getrandom ${{ matrix.getrandom }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        getrandom: ["0.3.4", "0.4.4"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Select getrandom version
+        run: |
+          cargo generate-lockfile
+          cargo update -p getrandom --precise ${{ matrix.getrandom }}
+          cargo tree -i getrandom --features os_rng | head -n 1
+      - name: Test rand_core
+        run: cargo test --manifest-path rand_core/Cargo.toml --features=os_rng
+      - name: Test rand
+        run: cargo test --lib --tests --no-default-features --features=alloc,os_rng,small_rng
   test-cross:
     runs-on: ${{ matrix.os }}
     strategy:
