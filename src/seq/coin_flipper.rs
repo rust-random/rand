@@ -120,6 +120,7 @@ impl<R: Rng> CoinFlipper<R> {
         debug_assert!(c <= 32);
         // Note that zeros on the left of the chunk represent heads.
         // It needs to be this way round because zeros are filled in when left shifting
+        // `checked_shl(..).unwrap_or(0)` emulates `unbounded_shl` (needs Rust 1.87; MSRV is 1.85)
         loop {
             let zeros = self.chunk.leading_zeros();
 
@@ -128,8 +129,7 @@ impl<R: Rng> CoinFlipper<R> {
                 // Note that because a 1 bit was detected,
                 // We cannot have run out of random bits so we don't need to check
 
-                // First consume all of the bits read.
-                // `zeros + 1` can be 32 when `c == 32` and `self.chunk == 1`.
+                // First consume all of the bits read
                 self.chunk = self.chunk.checked_shl(zeros + 1).unwrap_or(0);
 
                 self.chunk_remaining = self.chunk_remaining.saturating_sub(zeros + 1);
