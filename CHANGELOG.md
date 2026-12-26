@@ -10,6 +10,9 @@ You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.
 
 ## [Unreleased]
 
+### Changes
+- Speed up large `fill_bytes` calls on `Xoshiro128PlusPlus` and `Xoshiro256PlusPlus` with AVX2 on x86-64.
+
 ### Fixes
 - Fix shift overflow and stale bit state in `CoinFlipper::flip_c_heads` (used by `IteratorRandom::choose` and `choose_stable`) when sampling from iterators with more than `u32::MAX` elements
 
