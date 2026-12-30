@@ -161,7 +161,12 @@ macro_rules! uniform_float_impl {
                 B1: SampleBorrow<Self::X> + Sized,
                 B2: SampleBorrow<Self::X> + Sized,
             {
-                Self::sample_single_inclusive(low_b, high_b, rng)
+                let low = *low_b.borrow();
+                let high = *high_b.borrow();
+                if !low.all_lt(high) {
+                    return Err(Error::EmptyRange);
+                }
+                Self::sample_single_inclusive(low, high, rng)
             }
 
             #[inline]
@@ -413,6 +418,7 @@ mod tests {
                         assert!(Uniform::new(low, high).is_err());
                         assert!(Uniform::new_inclusive(low, high).is_err());
                         assert!(Uniform::new(low, low).is_err());
+                        assert!(range(low, low).is_err());
                     }
                 }
             }};
