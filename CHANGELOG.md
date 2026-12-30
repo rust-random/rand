@@ -11,6 +11,7 @@ You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.
 ## [Unreleased]
 
 ### Fixes
+- Fix `UniformFloat::sample_single` (and thus `SampleRange::sample_single` for float ranges) accepting an empty range `low == high` instead of returning `Error::EmptyRange`
 - Fix shift overflow and stale bit state in `CoinFlipper::flip_c_heads` (used by `IteratorRandom::choose` and `choose_stable`) when sampling from iterators with more than `u32::MAX` elements
 
 ## [0.10.5] — 2026-12-09
