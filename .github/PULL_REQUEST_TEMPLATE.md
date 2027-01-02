@@ -1,8 +1,3 @@
-<!--
-    If you are a human and want to replace all of the below with a few choice words, please do so!
--->
-
-
 - [ ] Added a `CHANGELOG.md` entry
 
 # Summary
@@ -13,30 +8,31 @@ A short description of the issue and/or change. If there is a related issue, lin
 
 Briefly describe your reason for making this pull-request.
 
-Do not describe a bug or deficiency here; describe why that bug or deficiency might be a problem or why you were motivated to address it.
+Do not describe a theoretical issue here; instead tell me what issues you hit in practice and/or why you would like to see these changes made.
+
+*This sub-section must not be written by an LLM! If necessary, include both the original-language content and a machine translation.*
+
+## AI usage disclosure
+
+Disclose usage of AI / LLM tools here.
 
 
 # Details
 
-Describe details in this section or under sub-sections. The sub-section titles below are just suggestions.
+*This section is optional.*
 
 ## Issue
 
-What is being fixed?
+What issues are identified / fixed by this PR?
 
 ## Changes
 
-Summary of changes (not required)
+Summary of changes
 
 ## Impacts
 
-Does this change the library API? Does it change (deterministic) output values?
+Does this change the library API? Does it change deterministic (reproducible) output values? Does it affect execution speed?
 
 ## Testing
 
 ## Benchmarks
-
-
-# AI usage disclosure
-
-Disclose usage of AI / LLM tools here.
