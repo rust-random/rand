@@ -13,6 +13,8 @@ use core::{hash::Hash, ops::AddAssign};
 // BTreeMap is not as fast in tests, but better than nothing.
 #[cfg(feature = "std")]
 use super::WeightError;
+#[cfg(feature = "std")]
+use crate::distr::Open01;
 use crate::distr::uniform::SampleUniform;
 use crate::distr::{Distribution, Uniform};
 use crate::{Rng, RngExt};
@@ -402,8 +404,11 @@ where
         let weight = weight(index.as_usize()).into();
         if weight > 0.0 {
             // We use the log of the key used in A-ExpJ to improve precision
-            // for small weights:
-            let key = rng.random::<f64>().ln() / weight;
+            // for small weights, and `Open01` to avoid `0.0.ln() = -inf`.
+            let key = rng.sample::<f64, _>(Open01).ln() / weight;
+            if !key.is_finite() || (key == 0.0 && weight.is_finite()) {
+                return Err(WeightError::InvalidWeight);
+            }
             candidates.push(Element { index, key });
         } else if !(weight >= 0.0) {
             return Err(WeightError::InvalidWeight);
@@ -413,7 +418,7 @@ where
     }
 
     if index < length {
-        let mut x = rng.random::<f64>().ln() / candidates.peek().unwrap().key;
+        let mut x = rng.sample::<f64, _>(Open01).ln() / candidates.peek().unwrap().key;
         while index < length {
             if !x.is_finite() {
                 return Err(WeightError::InvalidWeight);
@@ -424,11 +429,21 @@ where
                 x -= weight;
                 if x <= 0.0 {
                     let min_candidate = candidates.pop().unwrap();
-                    let t = (min_candidate.key * weight).exp();
-                    let key = rng.random_range(t..1.0).ln() / weight;
+                    let p = min_candidate.key * weight;
+                    let v: f64 = rng.sample(Open01);
+                    let key = if p > -1e-16 {
+                        // For `|p| < 1e-16`, `ln(1 + (exp(p) - 1) * v) / w = min_key * v` to < 0.25 ULP;
+                        // avoids `exp(p) == 1.0` empty-range panic and `p` underflow to `-0.0`.
+                        min_candidate.key * v
+                    } else {
+                        (p.exp_m1() * v).ln_1p() / weight
+                    };
+                    if !key.is_finite() || (key == 0.0 && weight.is_finite()) {
+                        return Err(WeightError::InvalidWeight);
+                    }
                     candidates.push(Element { index, key });
 
-                    x = rng.random::<f64>().ln() / candidates.peek().unwrap().key;
+                    x = rng.sample::<f64, _>(Open01).ln() / candidates.peek().unwrap().key;
                 }
             } else if !(weight >= 0.0) {
                 return Err(WeightError::InvalidWeight);
@@ -715,6 +730,52 @@ mod test {
 
         // Sampling from too many infinities is an error
         assert!(sample_weighted(&mut rng, weights.len(), |i| weights[i], 1).is_err());
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn test_sample_weighted_edge_cases() {
+        // Empty range panic previously hit when `exp(min_candidate.key * weight)` rounded to 1.0
+        let mut max_rng = crate::test::const_rng(!0);
+        let res = sample_weighted(&mut max_rng, 12, |i| if i == 0 { 10.0 } else { 1.0 }, 1);
+        assert_eq!(res.unwrap().len(), 1);
+
+        // `random_range(t..1.0)` previously rounded up to `1.0` (`key = 0.0`) on normal weights `[0.5, 1.0, 1.0]`
+        let mut max_rng = crate::test::const_rng(!0);
+        let res = sample_weighted(&mut max_rng, 3, |i| if i == 0 { 0.5 } else { 1.0 }, 1);
+        assert_eq!(res.unwrap().len(), 1);
+
+        // `u = 0.0` RNG output must not cause `0.0.ln() = -inf` or `0.0.ln() / inf = NaN` panic
+        let mut zero_rng = crate::test::const_rng(0);
+        assert_eq!(
+            sample_weighted(&mut zero_rng, 2, |_| 1.0, 1).unwrap().len(),
+            1
+        );
+        let mut zero_rng = crate::test::const_rng(0);
+        assert_eq!(
+            sample_weighted(
+                &mut zero_rng,
+                2,
+                |i| if i == 0 { 1.0 } else { f64::INFINITY },
+                1
+            )
+            .unwrap()
+            .into_vec(),
+            [1]
+        );
+
+        // Subnormal weights whose key overflows to `-inf` return an explicit error instead of
+        // silently biasing every replacement (`x = ln(u) / -inf = 0.0`).
+        let mut rng = crate::test::rng(7);
+        assert_eq!(
+            sample_weighted(&mut rng, 2, |_| f64::from_bits(1), 1),
+            Err(WeightError::InvalidWeight)
+        );
+
+        // Extreme weights (`f64::MAX`) either succeed cleanly or return `InvalidWeight` without panicking.
+        let mut max_rng = crate::test::const_rng(!0);
+        let res = sample_weighted(&mut max_rng, 2, |_| f64::MAX, 1);
+        assert!(res.is_ok() || res == Err(WeightError::InvalidWeight));
     }
 
     #[test]
