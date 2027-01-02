@@ -82,12 +82,22 @@ pub trait IteratorRandom: Iterator + Sized {
         }
 
         let mut coin_flipper = CoinFlipper::new(rng);
-        let mut consumed = 0;
+        let mut consumed: usize = 0;
 
         // Continue until the iterator is exhausted
         loop {
             if lower > 1 {
-                let ix = coin_flipper.rng.random_range(..lower + consumed);
+                let Some(total) = consumed.checked_add(lower) else {
+                    return choose_large(
+                        self,
+                        coin_flipper.rng,
+                        result,
+                        consumed as u128,
+                        lower,
+                        upper,
+                    );
+                };
+                let ix = coin_flipper.rng.random_range(..total);
                 let skip = if ix < lower {
                     result = self.nth(ix);
                     lower - (ix + 1)
@@ -97,7 +107,7 @@ pub trait IteratorRandom: Iterator + Sized {
                 if upper == Some(lower) {
                     return result;
                 }
-                consumed += lower;
+                consumed = total;
                 if skip > 0 {
                     self.nth(skip - 1);
                 }
@@ -106,7 +116,15 @@ pub trait IteratorRandom: Iterator + Sized {
                 if elem.is_none() {
                     return result;
                 }
-                consumed += 1;
+                let Some(next_consumed) = consumed.checked_add(1) else {
+                    let consumed = consumed as u128 + 1;
+                    if coin_flipper.rng.random_range(..consumed) == 0 {
+                        result = elem;
+                    }
+                    let (lower, upper) = self.size_hint();
+                    return choose_large(self, coin_flipper.rng, result, consumed, lower, upper);
+                };
+                consumed = next_consumed;
                 if coin_flipper.random_ratio_one_over(consumed) {
                     result = elem;
                 }
@@ -283,6 +301,52 @@ pub trait IteratorRandom: Iterator + Sized {
 }
 
 impl<I> IteratorRandom for I where I: Iterator + Sized {}
+
+/// Continuation of [`IteratorRandom::choose`] once the consumed element count
+/// exceeds `usize::MAX`.
+#[cold]
+fn choose_large<I: Iterator, R: Rng + ?Sized>(
+    mut iter: I,
+    rng: &mut R,
+    mut result: Option<I::Item>,
+    mut consumed: u128,
+    mut lower: usize,
+    mut upper: Option<usize>,
+) -> Option<I::Item> {
+    loop {
+        if lower > 1 {
+            let total = consumed + lower as u128;
+            let ix = rng.random_range(..total);
+            let skip = if ix < lower as u128 {
+                let ix = ix as usize;
+                result = iter.nth(ix);
+                lower - (ix + 1)
+            } else {
+                lower
+            };
+            if upper == Some(lower) {
+                return result;
+            }
+            consumed = total;
+            if skip > 0 {
+                iter.nth(skip - 1);
+            }
+        } else {
+            let elem = iter.next();
+            if elem.is_none() {
+                return result;
+            }
+            consumed += 1;
+            if rng.random_range(..consumed) == 0 {
+                result = elem;
+            }
+        }
+
+        let hint = iter.size_hint();
+        lower = hint.0;
+        upper = hint.1;
+    }
+}
 
 #[cfg(test)]
 mod test {
@@ -681,5 +745,83 @@ mod test {
         do_test(0..4, &[0, 1, 2, 3]);
         do_test(0..8, &[0, 1, 2, 3, 4, 5, 6, 7]);
         do_test(0..100, &[77, 95, 38, 23, 25, 8, 58, 40]);
+    }
+
+    #[test]
+    fn test_iterator_choose_length_overflow() {
+        use crate::test::const_rng;
+
+        // Overflow in `consumed + lower` (batch path)
+        assert_eq!(
+            (0..usize::MAX).chain(10..12).choose(&mut const_rng(0)),
+            Some(10)
+        );
+        assert_eq!(
+            (0..usize::MAX)
+                .chain(10..12)
+                .choose(&mut const_rng(u64::MAX)),
+            Some(usize::MAX - 1)
+        );
+
+        // Overflow in `consumed + 1` (single-element path)
+        assert_eq!(
+            (0..usize::MAX)
+                .chain(core::iter::once(42))
+                .choose(&mut const_rng(0)),
+            Some(42)
+        );
+        assert_eq!(
+            (0..usize::MAX)
+                .chain(core::iter::once(42))
+                .choose(&mut const_rng(u64::MAX)),
+            Some(usize::MAX - 1)
+        );
+
+        // Overflow in `consumed + 1` followed by further unhinted elements
+        assert_eq!(
+            (0..usize::MAX)
+                .chain(UnhintedIterator { iter: 10..12 })
+                .choose(&mut const_rng(0)),
+            Some(11)
+        );
+        assert_eq!(
+            (0..usize::MAX)
+                .chain(UnhintedIterator { iter: 10..12 })
+                .choose(&mut const_rng(u64::MAX)),
+            Some(usize::MAX - 1)
+        );
+
+        // Multiple batches beyond `usize::MAX`
+        assert_eq!(
+            (0..usize::MAX)
+                .chain(0..usize::MAX)
+                .chain(10..12)
+                .choose(&mut const_rng(0)),
+            Some(10)
+        );
+        assert_eq!(
+            (0..usize::MAX)
+                .chain(0..usize::MAX)
+                .chain(10..12)
+                .choose(&mut const_rng(u64::MAX)),
+            Some(usize::MAX - 1)
+        );
+
+        // Uniformity across two equal halves whose combined length exceeds `usize::MAX`
+        let mut rng = crate::test::rng(413);
+        let mut first_half = 0u32;
+        for _ in 0..1000 {
+            let picked = core::iter::repeat_n(0u8, usize::MAX)
+                .chain(core::iter::repeat_n(1u8, usize::MAX))
+                .choose(&mut rng)
+                .unwrap();
+            if picked == 0 {
+                first_half += 1;
+            }
+        }
+        assert!(
+            400 < first_half && first_half < 600,
+            "expected ~500 selections from first half, got {first_half}"
+        );
     }
 }
