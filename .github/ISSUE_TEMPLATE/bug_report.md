@@ -9,11 +9,15 @@ assignees: ''
 
 ## Summary
 
-A clear and concise description of what the bug is.
+A clear and concise description of what the bug is and it's likely impact.
+
+Note: if this is a security issue, report a security advisory instead: https://github.com/rust-random/rand/security/advisories
+
+## Details
 
 What behaviour is expected, and why?
 
-## Code sample
+### Code sample
 
 ```rust
 // Code demonstrating the problem
